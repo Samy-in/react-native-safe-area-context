@@ -1,7 +1,9 @@
 name: iOS simulator verification (#819)
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - ci-819
 
 jobs:
   verify:
