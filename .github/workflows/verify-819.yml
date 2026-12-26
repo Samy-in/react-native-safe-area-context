@@ -1,0 +1,64 @@
+name: iOS simulator verification (#819)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use Node.js 22.13.0
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: 3.2
+          working-directory: example
+          bundler-cache: true
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+      - name: Install example app dependencies
+        run: yarn install --frozen-lockfile
+        working-directory: example
+      - name: Install pods for new arch
+        run: RCT_NEW_ARCH_ENABLED=1 npx pod-install
+        working-directory: example/ios
+      - name: Build ios example app (Fabric, iphonesimulator)
+        run: xcodebuild -scheme ReactTestApp -workspace RNSACExample.xcworkspace ONLY_ACTIVE_ARCH=NO -sdk iphonesimulator
+          -configuration Debug -derivedDataPath build
+        working-directory: example/ios
+      - name: Start Metro bundler
+        working-directory: example
+        run: |
+          nohup yarn start > metro.log 2>&1 &
+          sleep 10
+          tail -n 5 metro.log
+      - name: Boot iPad simulator, install and launch app
+        working-directory: example/ios
+        run: |
+          set -e
+          DEV=$(xcrun simctl list devices available | grep -m 1 "iPad Pro" | grep -oE '\([0-9A-Fa-f-]{36}\)' | tr -d '()' | tr -d ' ')
+          echo "UDID=$DEV"
+          xcrun simctl boot "$DEV" || true
+          xcrun simctl bootstatus "$DEV" -b
+          APP=$(find build/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -n 1)
+          echo "APP=$APP"
+          BID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
+          echo "BID=$BID"
+          xcrun simctl install "$DEV" "$APP"
+          xcrun simctl launch "$DEV" "$BID"
+          sleep 120
+          xcrun simctl io "$DEV" screenshot "$GITHUB_WORKSPACE/screenshot.png"
+          ls -la "$GITHUB_WORKSPACE/screenshot.png"
+      - name: Upload screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipad-simulator-screenshot
+          path: screenshot.png
+      - name: Upload Metro log
+        uses: actions/upload-artifact@v4
+        with:
+          name: metro-log
+          path: example/metro.log
